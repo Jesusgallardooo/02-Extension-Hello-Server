@@ -1,101 +1,75 @@
-# Hello Server
+# Hello Server: extensión TDD
 
-Ejemplo mínimo de ejecución en servidor para UD1. Una única aplicación Spring Boot genera HTML y JSON y expone una comprobación de salud. No es todavía una API REST completa.
+Documentación breve de la extensión TDD sobre el ejemplo Hello Server.
 
-## Requisitos
+## 1. Entorno reproducible y línea base
 
-- Java 25.
-- Git.
-- Acceso inicial a Maven Central para descargar dependencias.
+- Java: OpenJDK 25.0.4.1
+- Maven Wrapper: Apache Maven 3.9.11 (wrapper 3.3.4)
+- Spring Boot: 4.0.5
 
-## Verificación
+Comandos de verificación:
 
 ```bash
 ./mvnw --version
 ./mvnw test
 ```
 
-La suite comprueba:
+Resultado inicial de la suite:
 
-- `GET /` devuelve HTML generado en servidor;
-- `GET /api/hello` devuelve JSON;
-- `GET /health` devuelve `{"status":"UP"}`.
-
-Línea base validada: OpenJDK 25.0.3, Spring Boot 4.0.5, Maven Wrapper 3.9.11 y 3 pruebas verdes.
-
-## Ejecución
-
-```bash
-./mvnw spring-boot:run
+```text
+Tests run: 3, Failures: 0
 ```
 
-En otra terminal:
+## 2. Ciclo TDD (RED -> GREEN)
+
+Primero se añade la prueba `reportsInfo` para el nuevo contrato. La ejecución falla porque el endpoint todavía no existe:
 
 ```bash
-http --print=HBhb GET http://localhost:8080/
-http --print=HBhb GET http://localhost:8080/api/hello
-http --print=HBhb GET http://localhost:8080/health
+./mvnw test -Dtest=HelloControllerTest#reportsInfo
 ```
 
-HTTPie muestra por separado la petición (`H`, `B`), la respuesta (`h`, `b`)
-y sus cabeceras y cuerpos. Empieza por leer el intercambio completo de
-`/api/hello`:
+Fallo esperado:
+
+```text
+Status expected:<200> but was:<404>
+```
+
+Después se implementa `@GetMapping("/api/info")` en `HelloController` y se ejecuta la suite completa:
 
 ```bash
-http --verbose GET http://localhost:8080/api/hello
+./mvnw test
 ```
 
-Localiza en la salida:
+Resultado:
 
-- `GET /api/hello`: método y destino de la petición;
-- `Host` y `Accept`: información enviada por el cliente;
-- `HTTP/1.1 200 OK`: estado de la respuesta;
-- `Content-Type: application/json`: formato del cuerpo;
-- `{"message":"Hola desde el servidor"}`: representación devuelta.
+```text
+Tests run: 4, Failures: 0
+```
 
-Después compara:
+## 3. Evidencia HTTP real
+
+Con la aplicación en ejecución:
 
 ```bash
-http --headers GET http://localhost:8080/
-http --body GET http://localhost:8080/
-http --headers GET http://localhost:8080/api/hello
-http --body GET http://localhost:8080/api/hello
+curl --include http://localhost:8080/api/info
 ```
 
-Explica qué cambia entre HTML y JSON y qué información desaparece al pedir
-solo cabeceras o solo cuerpo. Como alternativa equivalente puede usarse
-`curl -i`, pero la evidencia de esta guía se plantea con HTTPie.
+Salida exacta:
 
-## Qué observar
+```http
+HTTP/1.1 200 
+Content-Type: application/json
+Content-Length: 67
+Date: Wed, 09 Dec 2026 15:52:33 GMT
 
-| Endpoint | Código servidor | Representación |
-|---|---|---|
-| `/` | Construye una cadena HTML | `text/html` |
-| `/api/hello` | Construye un mapa Java | JSON mediante serialización |
-| `/health` | Informa del estado mínimo del ejemplo | JSON |
+{"purpose":"observe-server-execution","application":"hello-server"}
+```
 
-`@RestController` hace que el valor devuelto forme parte de la respuesta. En `/`, `produces` declara HTML; en los mapas, Spring selecciona JSON mediante el convertidor configurado.
+La cabecera `Date` corresponde al momento de la captura y cambia en cada ejecución.
 
-## La misma petición desde el navegador
+## 4. Recorrido de la petición y serialización JSON
 
-Abre `http://localhost:8080/`, pulsa `F12` y selecciona **Red**. Recarga la
-página y abre la petición del documento. Comprueba en **Encabezados** el método,
-la URL, el estado y `Content-Type`; en **Respuesta**, compara el HTML recibido
-con lo que el navegador representa. A continuación visita
-`http://localhost:8080/api/hello` y observa que el cuerpo cambia a JSON.
+`curl` actúa como cliente: abre una conexión TCP contra `localhost:8080`, donde escucha el proceso persistente de Tomcat embebido que arrancó Spring Boot. Tomcat recibe y analiza la petición HTTP y la entrega a `DispatcherServlet`, que resuelve la ruta `GET /api/info` y la despacha al método correspondiente de `HelloController`.
 
-El navegador es otro cliente HTTP: no ejecuta `HelloController`; envía la
-petición y luego interpreta la respuesta. Cambiar el HTML desde las
-herramientas de desarrollo solo modifica la copia local de la representación,
-no el código Java del servidor.
-
-## Fuera de alcance
-
-- base de datos;
-- formularios y validación;
-- diseño REST completo;
-- OpenAPI;
-- autenticación y autorización;
-- Actuator y observabilidad de producción.
-
-Esos contenidos aparecen en unidades posteriores. Añadirlos aquí ocultaría el objetivo: observar el recorrido desde HTTP hasta código servidor y de vuelta a una representación.
+El controlador devuelve un `Map` de Java, pero ese objeto no viaja como tal por la red. Para construir la respuesta HTTP, Spring usa un conversor de mensajes (Jackson) que serializa el mapa a texto JSON y lo codifica en bytes. Esos bytes son el cuerpo de la respuesta, acompañados de `Content-Type: application/json`; el cliente los recibe e interpreta como JSON.
